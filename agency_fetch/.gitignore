@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# 客戶資料絕對不能進 GitHub（這個 repo 是公開的）
+*.csv
+*.xlsx
+*.pdf
+經代區.json
