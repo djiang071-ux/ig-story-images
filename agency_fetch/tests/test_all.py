@@ -57,7 +57,7 @@ def site():
 
 @pytest.fixture(autouse=True)
 def reset():
-    S.update(popup=False, banner=True, kick_after=None, wrong=False, drop_menu=False, gone=False, rate=2404, stamp=0)
+    S.update(popup=False, banner=True, kick_after=None, wrong=False, drop_menu=False, tabs=False, gone=False, rate=2404, stamp=0)
 
 
 def rows():
@@ -108,6 +108,7 @@ def test_teach_and_run(taught):
     assert (x["商品名稱"], x["保單價值"], x["累積所繳保費"], x["生效日"]) == ("測試商品5", "550000", "500000", "2023-03-05")
     assert x["含息報酬率"] == "-3.25" and x["報酬率"] == ""  # 標的的 88% 不能混進來
     assert (tables.PERF / "每日" / common.today() / "測試人壽_標的明細.csv").exists()
+    assert [(r["保單號碼"], r["單位數"]) for r in common.read_csv(tables.PERF / "標的明細_最新.csv")] == [(p[0], "12.5") for p in mock_site.POL]
 
 
 def test_popup_detail_and_no_banner(taught):
@@ -115,6 +116,17 @@ def test_popup_detail_and_no_banner(taught):
     code, log = perf()
     assert code == 0, log
     assert len(rows()) == 5
+
+
+def test_value_and_units_on_different_tabs(taught):
+    S["tabs"] = True
+    r = common.read_json(portal.ROUTES, {})
+    r["測試人壽"]["pages"][0]["after"] = [{"kind": "click", "css": [], "tag": "a", "text": "投資標的"}]
+    common.write_json(portal.ROUTES, r)
+    code, log = perf()
+    assert code == 0, log
+    assert [x["累積所繳保費"] for x in rows()] == [str(p[2]) for p in mock_site.POL]
+    assert [x["單位數"] for x in common.read_csv(tables.PERF / "標的明細_最新.csv")] == ["12.5"] * 5
 
 
 @pytest.mark.parametrize("change,word", [({"wrong": True}, "張冠李戴"), ({"drop_menu": True}, "網站可能改版"),

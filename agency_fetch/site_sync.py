@@ -1,9 +1,11 @@
-"""把抓到的保單價值、解約金寫進「值得墉有」網站的保單價值紀錄（vals）。
+"""把抓到的績效寫進「值得墉有」網站已經有的保單（用保單號碼對應）。
 
-只做一件事：在網站已經有的保單（用保單號碼對應）加一筆價值紀錄。
-不新增客戶或保單，不改你手動填的任何東西。寫之前先給你看、先備份，寫完再讀回來核對。
+1. 保單價值、解約金 → 保單價值紀錄（vals）
+2. 投資標的單位數、累積已繳、基準日 → 單位數模式（funds[].u、paid、uDate），規則跟網站的「貼上帶入」相同
+不新增客戶、保單或標的。寫之前先給你看、先備份，寫完再讀回來核對。
 主機位置和金鑰讀 Mac 上原本的 cloud.env，程式裡不寫。
 """
+import difflib
 import hashlib
 import json
 import os
@@ -18,6 +20,7 @@ from tables import PERF
 
 ENV = Path(os.environ.get("AGENCY_CLOUD_ENV", str(Path.home() / "wealth-site/deploy/cloud.env")))
 BACKUP = DATA / "網站備份"
+NAMES = DATA / "設定" / "標的對照.json"
 LAST = BACKUP / "最近一次.json"
 UID = int(os.environ.get("AGENCY_SITE_UID", "1"))
 FRESH_DAYS, JUMP = 3, 0.3
@@ -107,44 +110,56 @@ def is_auto(e):
     return e.get("src") == mark(e.get("date"), e.get("v"), e.get("cv"))
 
 
-def plan(crm, rows, today=None):
-    """直接改 crm，回傳 (要寫的, 要人工看的, 網站沒有的)。"""
-    today = today or date.today()
+def index(crm):
     idx = {}
     for c in crm.get("clients") or []:
         for x in c.get("policies") or []:
             if norm_no(x.get("no")):
                 idx.setdefault(norm_no(x["no"]), []).append((c, x))
+    return idx
+
+
+def match(idx, r, today):
+    """這一列對到網站哪張保單。回傳 (種類, 說明, 客戶保單, 抓取日)，種類：ok／old／missing／check"""
+    no = r["保單號碼"]
+    tag = "%s %s" % (r["公司"], no)
+    try:
+        got = datetime.strptime(r["擷取時間"][:10], "%Y-%m-%d").date()
+    except ValueError:
+        return "old", tag, None, None
+    if today - got > timedelta(days=FRESH_DAYS):
+        return "old", tag, None, got  # 這次沒讀到的公司，不拿舊資料去寫
+    hit = idx.get(norm_no(no), [])
+    if not hit:
+        return "missing", "%s %s" % (tag, r["商品名稱"]), None, got
+    if len(hit) > 1:
+        return "check", "%s：網站上有 %d 張同號碼的保單" % (tag, len(hit)), None, got
+    c, x = hit[0]
+    who = "%s %s" % (c.get("name") or "（沒有姓名）", tag)
+    a, b = short(x.get("company")), short(r["公司"])
+    if a and b and a not in b and b not in a:
+        return "check", "%s：網站上寫的公司是 %s" % (who, x["company"]), None, got
+    site_cur, cur = norm_cur(x.get("cur")) or "台幣", norm_cur(r["幣別"])
+    if (cur and cur != site_cur) or (not cur and site_cur != "台幣"):
+        return "check", "%s：幣別對不上（網站 %s、經代區 %s）" % (who, site_cur, cur or "沒寫"), None, got
+    return "ok", who, x, got
+
+
+def plan(crm, rows, today=None):
+    """保單價值紀錄。直接改 crm，回傳 (要寫的, 要人工看的, 網站沒有的)。"""
+    today = today or date.today()
+    idx = index(crm)
     do, check, missing = [], [], []
     for r in rows:
-        no, v, cv = r["保單號碼"], num(r["保單價值"]), num(r["解約金"])
-        tag = "%s %s" % (r["公司"], no)
-        try:
-            got = datetime.strptime(r["擷取時間"][:10], "%Y-%m-%d").date()
-        except ValueError:
-            continue
-        if today - got > timedelta(days=FRESH_DAYS):
-            continue  # 這次沒讀到的公司，不拿舊資料去寫
-        hit = idx.get(norm_no(no), [])
-        if not hit:
-            missing.append("%s %s" % (tag, r["商品名稱"]))
-            continue
-        if len(hit) > 1:
-            check.append("%s：網站上有 %d 張同號碼的保單" % (tag, len(hit)))
-            continue
-        c, x = hit[0]
-        who = "%s %s" % (c.get("name") or "（沒有姓名）", tag)
-        a, b = short(x.get("company")), short(r["公司"])
-        if a and b and a not in b and b not in a:
-            check.append("%s：網站上寫的公司是 %s" % (who, x["company"]))
+        v, cv = num(r["保單價值"]), num(r["解約金"])
+        kind, who, x, got = match(idx, r, today)
+        if kind != "ok":
+            {"missing": missing, "check": check}.get(kind, []).append(who)
             continue
         if v <= 0:
             check.append("%s：沒有讀到保單價值" % who)
             continue
-        site_cur, cur = norm_cur(x.get("cur")) or "台幣", norm_cur(r["幣別"])
-        if (cur and cur != site_cur) or (not cur and site_cur != "台幣"):
-            check.append("%s：幣別對不上（網站 %s、經代區 %s）" % (who, site_cur, cur or "沒寫"))
-            continue
+        site_cur = norm_cur(x.get("cur")) or "台幣"
         d = r["評價日"] if re.fullmatch(r"\d{4}-\d\d-\d\d", r["評價日"] or "") else got.isoformat()
         if d > today.isoformat():
             check.append("%s：評價日 %s 在未來" % (who, d))
@@ -176,6 +191,160 @@ def plan(crm, rows, today=None):
     return do, check, missing
 
 
+# ---------- 單位數 ----------
+CCY = r"美元|美金|USD|澳幣|澳元|AUD|歐元|EUR|日圓|日幣|JPY|人民幣|CNY|南非幣|ZAR|港幣|HKD|紐幣|NZD|英鎊|GBP|加幣|CAD|新?[台臺]幣|TWD"
+WORDS = r"避險|月配|季配|年配|半年配|月收|累積|不配息|配息|穩定月收|總收益|反向|正2|正向"
+
+
+def fund_key(n):
+    n = re.sub(r"[(（][^()（）]*(風險|本金|保證|配息來源|非投資等級)[^()（）]*[)）]", "", n or "")  # 警語
+    n = n.translate(str.maketrans({chr(0xFF01 + i): chr(0x21 + i) for i in range(94)})).replace("臺", "台").upper()
+    return re.sub(r"[\s()\[\]【】\-－_・.,，、:：/|｜*＊]|基金", "", n).replace("新台幣", "台幣")
+
+
+def fund_class(n):
+    """級別特徵：英數字、幣別、配息方式。這些不同就是不同的基金，不能靠名稱很像就配對。"""
+    k = fund_key(n)
+    ccy = {norm_cur(c) for c in re.findall(CCY, k)} - {"台幣"}
+    rest = re.sub(CCY, "", k)
+    return ccy, set(re.findall(WORDS, rest)) - {"配息"}, sorted(re.findall(r"[A-Z0-9]+", rest))
+
+
+def pair_funds(company, names, funds, maps):
+    """經代區標的名稱 → 網站 funds 的位置。確定的才配，一檔只能配一檔。"""
+    out, used = {}, set()
+
+    def take(n, c):
+        c = [i for i in c if i not in used]
+        if len(c) == 1:
+            out[n] = c[0]
+            used.add(c[0])
+
+    for n in names:  # 你確認過的對照優先
+        m = maps.get(company + "|" + fund_key(n))
+        if m:
+            take(n, [i for i, f in enumerate(funds) if (f.get("c") or f.get("n")) == m])
+    for n in names:
+        if n not in out:
+            take(n, [i for i, f in enumerate(funds) if fund_key(f.get("n")) == fund_key(n)])
+    for n in names:
+        if n not in out:
+            take(n, [i for i, f in enumerate(funds) if fund_class(f.get("n")) == fund_class(n) and difflib.SequenceMatcher(
+                None, fund_key(f.get("n")), fund_key(n)).ratio() >= 0.85])
+    return out
+
+
+def group(holds):
+    g = {}
+    for h in holds:
+        hs = g.setdefault((h["公司"], norm_no(h["保單號碼"])), [])
+        same = [o for o in hs if o["標的名稱"] == h["標的名稱"] and num(o["單位數"]) == num(h["單位數"])]
+        if not same:
+            hs.append(h)
+        elif not num(same[0]["現值"]):  # 同一檔在兩個分頁都出現：留有現值的那筆
+            hs[hs.index(same[0])] = h
+    return g
+
+
+def plan_units(crm, rows, holds, maps, switch=False, today=None):
+    """單位數。每張保單的標的要全部對得上才寫，不會只寫一半。
+    回傳 (要寫的, 要改成單位數模式的, 要人工看的)；switch=False 時第二種只列出、不改。"""
+    today = today or date.today()
+    idx, g = index(crm), group(holds)
+    do, sw, check = [], [], []
+    for r in rows:
+        kind, who, x, got = match(idx, r, today)
+        if kind != "ok":
+            continue  # plan() 已經列過原因
+        hs, funds, on = g.get((r["公司"], norm_no(r["保單號碼"])), []), x.get("funds") or [], str(x.get("um") or "") == "1"
+        hs = [h for h in hs if h["擷取時間"][:10] == got.isoformat()]
+        if not hs:
+            if on:
+                check.append("%s：這次沒有讀到標的單位數，網站維持原樣" % who)
+            continue
+        names = [h["標的名稱"] for h in hs]
+        if len(set(names)) != len(names):
+            check.append("%s：同一檔標的出現兩個單位數，不知道要用哪個" % who)
+            continue
+        if not funds:
+            check.append("%s：網站上這張保單還沒有標的，請先在網站選好標的" % who)
+            continue
+        pm = pair_funds(r["公司"], names, funds, maps)
+        lost = [n for n in names if n not in pm]
+        if lost:
+            check.append("%s：這些標的跟網站對不起來：%s" % (who, "、".join(lost)))
+            continue
+        gone = [f.get("n") or "?" for i, f in enumerate(funds) if i not in pm.values() and (num(f.get("u")) or not on)]
+        if gone:
+            check.append("%s：網站有、經代區沒有的標的：%s（可能已轉出，請在網站調整）" % (who, "、".join(gone)))
+            continue
+        # 現值加總要等於保單價值，才能證明標的有讀齊
+        cur, pv = norm_cur(x.get("cur")) or "台幣", num(r["保單價值"])
+        vc = {norm_cur(h["現值幣別"]) for h in hs}
+        proven = False
+        if pv and all(num(h["現值"]) for h in hs) and vc <= {"", cur}:
+            proven = abs(sum(num(h["現值"]) for h in hs) / pv - 1) <= 0.02
+            if not proven and vc == {cur}:
+                check.append("%s：標的現值加起來和保單價值差超過 2%%，可能沒讀齊" % who)
+                continue
+        paid, old_paid, d = num(r["累積所繳保費"]), num(x.get("paid")), got.isoformat()
+        if on and (x.get("uDate") or "") > d:
+            continue  # 網站上的比較新
+        diff = [(h, funds[pm[h["標的名稱"]]]) for h in hs if num(funds[pm[h["標的名稱"]]].get("u")) != num(h["單位數"])]
+        if on and not diff and (not paid or paid == old_paid):
+            continue  # 一樣就不動
+        if on and diff and x.get("uDate") == d:
+            check.append("%s：網站今天已經填過單位數，但和經代區不同，沒有改" % who)
+            continue
+        if paid and old_paid and paid < old_paid:
+            check.append("%s：累積已繳變少（%s → %s），請確認" % (who, fmt(old_paid), fmt(paid)))
+            continue
+        if not on and not paid:
+            check.append("%s：沒有讀到累積已繳，不能改成單位數模式" % who)
+            continue
+        big = [h["標的名稱"] for h, f in diff if num(f.get("u")) and abs(num(h["單位數"]) / num(f["u"]) - 1) > JUMP]
+        if big and not proven:
+            check.append("%s：單位數變動超過 30%%：%s，請確認" % (who, "、".join(big)))
+            continue
+        msg = "%s：%s" % (who, "；".join("%s %s → %s" % (h["標的名稱"], f.get("u") or "沒填", h["單位數"]) for h, f in diff) or "單位數不變")
+        if paid and paid != old_paid:
+            msg += "；累積已繳 %s → %s" % (fmt(old_paid) if old_paid else "沒填", fmt(paid))
+        msg += "" if proven else "　※沒有現值可以核對"
+        (do if on or switch else sw).append(msg)
+        if on or switch:
+            for h, f in diff:
+                f["u"] = h["單位數"]
+            if paid:
+                x["paid"] = fmt(paid)
+            x["um"], x["uDate"] = 1, d
+    return do, sw, check
+
+
+def learn_names(ui, crm, rows, holds, maps, today=None):
+    """名稱對不起來的標的，請使用者指認一次，之後就記住。"""
+    idx, g, asked = index(crm), group(holds), set()
+    for r in rows:
+        kind, who, x, got = match(idx, r, today or date.today())
+        funds = (x or {}).get("funds") or []
+        if kind != "ok" or not funds:
+            continue
+        names = list(dict.fromkeys(h["標的名稱"] for h in g.get((r["公司"], norm_no(r["保單號碼"])), [])))
+        for n in names:
+            pm, key = pair_funds(r["公司"], names, funds, maps), r["公司"] + "|" + fund_key(n)
+            left = [f for i, f in enumerate(funds) if i not in pm.values()]
+            if n in pm or not left or key in asked:
+                continue
+            asked.add(key)
+            ui.say("\n❓ %s\n   經代區寫的是「%s」，是網站上的哪一檔？（級別、幣別、配息方式都要一樣）" % (who, n))
+            for i, f in enumerate(left, 1):
+                ui.say("   %d. %s" % (i, f.get("n")))
+            a = ui.ask("   輸入號碼，都不是就直接按 Enter：")
+            if a.isdigit() and 1 <= int(a) <= len(left):
+                f = left[int(a) - 1]
+                maps[key] = f.get("c") or f.get("n")
+                write_json(NAMES, maps)
+
+
 def show(ui, title, lines, limit=60):
     if lines:
         ui.say("\n%s（%d）" % (title, len(lines)))
@@ -194,10 +363,19 @@ def sync(ui):
         raise SystemExit("網站上這個帳號沒有客戶資料。")
     old = got["v"]
     crm = json.loads(old)
+    holds, maps = read_csv(PERF / "標的明細_最新.csv"), read_json(NAMES, {})
+    learn_names(ui, crm, rows, holds, maps)
     do, check, missing = plan(crm, rows)
-    show(ui, "✅ 要寫進網站", do)
-    show(ui, "👀 沒有寫，請你看一下", check)
+    units, sw, check_u = plan_units(crm, rows, holds, maps)
+    show(ui, "✅ 保單價值，要寫進網站", do)
+    show(ui, "✅ 單位數，要寫進網站", units)
+    show(ui, "👀 沒有寫，請你看一下", check + check_u)
     show(ui, "➖ 網站上找不到這個保單號碼，沒有寫", missing)
+    if sw:
+        show(ui, "🔁 這些保單在網站上是用「買進金額」算的，可以改成用單位數算", sw)
+        if ui.ask("要改成單位數模式嗎？報酬率的算法會跟著變，原本填的買進資料會保留。(y/n)：").lower() == "y":
+            units += plan_units(crm, rows, holds, maps, switch=True)[0]
+    do += units
     if not do:
         ui.say("\n網站不用更新。")
         return 0

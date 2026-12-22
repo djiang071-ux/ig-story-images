@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlparse
 
 POL = [("00%d23456" % i, "測試商品%d" % i, 100000 * i, 110000 * i) for i in range(1, 6)]
 S = {"popup": False, "banner": True, "kick_after": None, "hits": 0, "wrong": False, "rate": 2404, "gone": False,
-     "drop_menu": False, "logins": [], "stamp": 0}
+     "drop_menu": False, "tabs": False, "logins": [], "stamp": 0}
 
 
 def page(b):
@@ -82,9 +82,12 @@ class H(BaseHTTPRequestHandler):
             no, nm, paid, val = POL[int(q["i"][0])]
             if S["wrong"]:
                 no = POL[0][0]
+            hold = "<table><tr><th>標的名稱</th><th>單位數</th><th>報酬率</th></tr><tr><td>測試基金</td><td>12.5</td><td>88%</td></tr></table>"
+            if S["tabs"] and "t" in q:
+                return self.out(page(hold))
             return self.out(page("""<table><tr><th>保單號碼</th><td>%s</td><th>契約生效日</th><td>112/03/05</td></tr>
-              <tr><th>累積所繳保費</th><td>NT$ %s</td><th>報酬率(含息)</th><td>(3.25%%)</td></tr></table>
-              <table><tr><th>標的名稱</th><th>單位數</th><th>報酬率</th></tr><tr><td>測試基金</td><td>12.5</td><td>88%%</td></tr></table>""" % (no, format(paid, ","))))
+              <tr><th>累積所繳保費</th><td>NT$ %s</td><th>報酬率(含息)</th><td>(3.25%%)</td></tr></table>""" % (no, format(paid, ","))
+              + ("<a href='/d?t=1&i=%s'>投資標的</a>" % q["i"][0] if S["tabs"] else hold)))
         self.out(b"", code=404)
 
     def pub(self, p):

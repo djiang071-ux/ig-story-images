@@ -374,8 +374,10 @@ class Portal:
                     break
             else:
                 raise RuntimeError("點了第 %d 張保單沒有反應" % (i + 1))
-            self.walk(page.get("after", []))
             col.add(page["name"] + "-明細", self.tables(), no)
+            for s in page.get("after", []):  # 績效、投資標的常在不同分頁，每一頁都讀
+                self.step(s)
+                col.add(page["name"] + "-明細", self.tables(), no)
             self.ui.say("    %d/%d 張（第 %d 頁）" % (i + 1, base["n"], pg + 1))
             # 回到清單：彈出視窗就關掉；同一頁就按上一頁；不行就從頭走一次
             if len(self.ctx.pages) > tabs:
@@ -430,7 +432,7 @@ class Portal:
                 len(found), len(steps), " → ".join(s.get("text") or s.get("label") or "(圖示)" for s in steps)))
             page = {"name": self.ask("幫這一頁取個名字（例如 保單清單）：") or "第%d頁" % (len(r["pages"]) + 1), "steps": steps}
             if self.ask("績效要點進每一張保單才看得到嗎？(y/n)：").lower() == "y":
-                ui.say("👉 請點進「任一張」保單，走到看得到績效的畫面。")
+                ui.say("👉 請點進「任一張」保單。如果績效和投資標的（單位數）在不同分頁，每個分頁都點一次。")
                 _, ev = self._record("到了按 Enter：")
                 k = next((i for i, e in enumerate(ev) if e.get("row")), None)
                 if k is None:

@@ -33,6 +33,10 @@ HOLD_KEY = re.compile(r"標的|基金名稱|子帳戶")
 OUT = ["公司"] + FIELDS + ["擷取時間"]
 
 
+HOLD_OUT = ["公司", "保單號碼", "標的名稱", "單位數", "現值", "現值幣別", "擷取時間"]
+TRADE = re.compile(r"交易|異動|申購|贖回|買入|賣出|轉入|轉出|配息|撥回|投入日|扣款")
+
+
 def _norm(s):
     s = re.sub(r"[\(（\[【].*?[\)）\]】]", "", s or "")
     return re.sub(r"[\s:：*＊\-－/／▲▼↑↓]", "", s)
@@ -54,6 +58,33 @@ def field_of(label):
             return f
     best = [(len(a), f) for f, al in ALIAS.items() for a in al if len(a) >= 3 and n.endswith(a)]
     return max(best)[1] if best else None
+
+
+def hold_rows(header, rows):
+    """標的表格 → [(名稱, 單位數, 現值, 現值幣別)]。是交易明細、或看不出哪一欄是單位數，就回傳空的。"""
+    n = [_norm(h) for h in header]
+    if any(TRADE.search(x) for x in n):
+        return []
+    name = next((i for k in ("標的名稱", "投資標的名稱", "基金名稱", "投資標的", "子帳戶名稱") for i, x in enumerate(n) if x == k), None)
+    unit = next((i for k in ("單位數", "持有單位數", "庫存單位數", "總單位數", "目前單位數") for i, x in enumerate(n) if x == k), None)
+    if unit is None:
+        c = [i for i, x in enumerate(n) if x.endswith("單位數")]
+        unit = c[0] if len(c) == 1 else None
+    if name is None or unit is None:
+        return []
+    twd = re.compile(r"台幣|臺幣|TWD|NTD", re.I)
+    vals = [i for i, x in enumerate(n) if re.search(r"(標的價值|帳戶價值|現值|市值)$", x) or (twd.search(x) and "價值" in x)]
+    vals.sort(key=lambda i: not twd.search(header[i]))
+    cur = next((i for i, x in enumerate(n) if x.endswith("幣別")), None)
+    out = []
+    for r in rows:
+        nm, u = re.sub(r"\s+", " ", r[name]).strip(), clean_num(r[unit])
+        if not nm or re.match(r"(合計|小計|總計|總和)", nm) or not re.fullmatch(r"\d+(\.\d+)?", u) or not float(u):
+            continue
+        v = clean_num(r[vals[0]]) if vals else ""
+        vc = "" if not vals else "台幣" if twd.search(header[vals[0]]) else r[cur].strip() if cur is not None else ""
+        out.append((nm, u, v if re.fullmatch(r"\d+(\.\d+)?", v) else "", vc))
+    return out
 
 
 def clean_num(s):
@@ -91,7 +122,8 @@ def parse(table):
         body = [x for x in rows[i + 1:] if len(x) == len(r)]
         if not body:
             continue
-        if any(HOLD_KEY.search(_norm(c)) for c in r) and len(r) >= 3 and "保單號碼" not in fs:
+        if any(HOLD_KEY.search(_norm(c)) for c in r) and "保單號碼" not in fs and (
+                len(r) >= 3 or any(_norm(c).endswith("單位數") for c in r)):
             return "hold", {"header": r, "rows": body}
         if "保單號碼" in fs and len([f for f in fs if f]) >= 2 and not any(
                 field_of(c) for c in body[0]):
@@ -171,6 +203,10 @@ def save(col):
     if col.holds:
         write_csv(d / (col.company + "_標的明細.csv"), ["公司", "保單號碼", "內容→"],
                   [[col.company, no] + ["%s=%s" % p for p in zip(h, r)] for no, h, r in col.holds])
+    hs = list(dict.fromkeys((no,) + x for no, h, r in col.holds for x in hold_rows(h, [r])))  # 同一表讀到兩次只算一次
+    old_h = [r for r in read_csv(PERF / "標的明細_最新.csv") if r["公司"] != col.company]
+    write_csv(PERF / "標的明細_最新.csv", HOLD_OUT, [[r[c] for c in HOLD_OUT] for r in old_h]
+              + [[col.company] + list(x) + [now()] for x in hs])
     old = read_csv(PERF / "保單績效_最新.csv")
     mine = {r["保單號碼"]: r for r in old if r["公司"] == col.company}
     ts = now()
