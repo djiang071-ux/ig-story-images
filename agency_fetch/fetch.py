@@ -53,6 +53,13 @@ def perf(ui, only=None, headless=False):
     msg = "保單績效：成功 %d 家%s" % (len(out) - len(fail), "，沒讀到：" + "、".join(fail) if fail else "")
     ui.say("\n%s\n總表：%s\n報告：%s" % (msg, tables.PERF / "保單績效_最新.xlsx", path))
     notify(msg)
+    import site_sync
+    if len(fail) < len(out) and site_sync.available():
+        ui.say("\n━━ 值得墉有網站 ━━")
+        try:
+            site_sync.sync(ui)
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - 網站寫不進去，抓到的資料還是有存
+            ui.say("⚠️ 沒有寫進網站：%s" % str(e)[:300])
     return 1 if fail else 0
 
 
@@ -152,7 +159,7 @@ def menu(ui):
     from public import add_source, import_json
     while True:
         ui.say("\n1 抓保單績效（會請你輸入密碼）\n2 新增／重教一家經代區\n3 抓費率表和條款"
-               "\n4 新增官網網址\n5 從現有商品資料匯入網址\n6 設定固定排程\n7 看目前狀況\n0 離開")
+               "\n4 新增官網網址\n5 從現有商品資料匯入網址\n6 設定固定排程\n7 看目前狀況\n8 把績效寫進值得墉有網站\n9 還原上一次寫進網站的內容\n0 離開")
         a = ui.ask("請選：")
         try:
             if a == "1":
@@ -170,6 +177,9 @@ def menu(ui):
                 schedule(ui, ui.ask("保單績效幾點跑（直接按 Enter＝09:10）：") or "09:10")
             elif a == "7":
                 status(ui)
+            elif a in ("8", "9"):
+                import site_sync
+                (site_sync.sync if a == "8" else site_sync.undo)(ui)
             elif a == "0":
                 return
         except SystemExit as e:
@@ -195,11 +205,13 @@ def main():
     p.add_argument("--docs", default="10:40")
     sub.add_parser("unschedule")
     sub.add_parser("status")
+    sub.add_parser("site")
+    sub.add_parser("site-undo")
     a = ap.parse_args()
     init_dirs()
     ui = Terminal()
     lock = open(DATA / ".lock", "w")  # 同一時間只跑一份
-    if a.cmd in (None, "perf", "docs", "teach"):
+    if a.cmd in (None, "perf", "docs", "teach", "site", "site-undo"):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -219,6 +231,9 @@ def main():
         return unschedule(ui)
     if a.cmd == "status":
         return status(ui)
+    if a.cmd in ("site", "site-undo"):
+        import site_sync
+        return (site_sync.sync if a.cmd == "site" else site_sync.undo)(ui)
     from public import add_source, import_json
     if a.cmd == "add":
         add_source(safe_name(a.company), a.url)
