@@ -148,6 +148,11 @@ def test_secret_never_on_disk(taught):
     assert not hit
 
 
+def test_true_name():
+    assert public.true_name("壽險 - 某某人壽", ["甲乙人壽安心終身壽險(定期給付型)\n第一條"]) == "甲乙人壽安心終身壽險(定期給付型)"
+    assert public.true_name("安心終身壽險(XX)", ["甲乙人壽安心終身壽險\n第一條"]) == "安心終身壽險(XX)"
+
+
 def test_docs(site):
     public.add_source("測試人壽", site + "/pub")
 

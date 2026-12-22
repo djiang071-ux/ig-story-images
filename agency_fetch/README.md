@@ -4,12 +4,11 @@
 
 ## 安裝（一次）
 
-打開「終端機」，貼上：
+1. 把 `agency_fetch.zip` 下載到 Mac，點兩下解壓縮（會在「下載項目」出現 `agency_fetch` 資料夾）。
+2. 打開「終端機」，貼上：
 
 ```
-git clone --depth 1 --filter=blob:none --no-checkout -b claude/tender-pascal-8yphhn https://github.com/djiang071-ux/ig-story-images.git ~/agency-fetch
-cd ~/agency-fetch && git sparse-checkout set --no-cone '/agency_fetch/' && git checkout
-bash agency_fetch/setup.sh && open ~/保單資料抓取
+bash ~/Downloads/agency_fetch/setup.sh && open ~/保單資料抓取
 ```
 
 之後點兩下 `開啟選單.command` 就會出現選單。
@@ -19,6 +18,8 @@ bash agency_fetch/setup.sh && open ~/保單資料抓取
 1. **經代區**：選「2」，輸入公司名稱和登入網址。照畫面說明登入，再從首頁點到保單清單、點進任一張保單。程式會記住怎麼走，每家只要教一次。
 2. **費率表和條款**：選「5」匯入現有商品資料裡的網址，或選「4」貼上保險公司的商品列表頁。
 3. **固定排程**：選「6」。平日固定時間跳出終端機請你輸入密碼、抓績效；每週一背景檢查費率表和條款。
+
+全球、國泰、凱基的商品頁實測只有條款、沒有費率表，所以費率表要靠「5 匯入」既有的 PDF 網址，或用「4」貼上費率表 PDF 的網址。
 
 ## 帳號密碼
 

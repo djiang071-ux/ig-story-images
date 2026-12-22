@@ -13,7 +13,9 @@ SOURCES = DATA / "設定" / "官網來源.json"
 STATE = DATA / "設定" / "文件狀態.json"
 DOCS = DATA / "費率條款"
 KINDS = [("費率表", re.compile(r"費率|保費表|保險費表")), ("條款", re.compile(r"條款"))]
-GENERIC = re.compile(r"^(保險|商品|保單)?(費率表?|條款|保費表|下載|檢視|查看|pdf|點我|詳細|more|說明書|樣張|內容|\s|[()（）.])*$", re.I)
+PRODUCT = re.compile(r"保險|壽險|附約|年金|健康險|醫療險|傷害險|附加條款|批註條款|商品")
+FILE = re.compile(r"\.pdf($|\?)|download|getfile|openpdf|transportfile|\.ashx", re.I)
+GENERIC = re.compile(r"^(保險|商品|保單)?(費率表?|條款|保費表|下載|檢視|查看|了解更多|更多|內容|詳情|pdf|點我|詳細|more|→|>|說明書|樣張|內容|\s|[()（）.])*$", re.I)
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/143 Safari/537.36"}
 WAIT = float(os.environ.get("AGENCY_WAIT", "1.5"))  # 每次抓取間隔，避免造成對方負擔
 
@@ -76,20 +78,39 @@ def import_json(folder):
     return n
 
 
+def _t(x):
+    return " ".join(x.get_text(" ").split())
+
+
 def links(html, base):
-    """回傳 [(網址, 連結文字, 同一列的說明文字)]"""
+    """回傳 [(網址, 連結文字, 商品名稱, 連結附近的說明)]"""
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(html, "html.parser")
-    title = " ".join((soup.find("h1") or soup.find("title") or soup).get_text(" ").split())[:60]
+    for x in soup(["script", "style", "noscript"]):
+        x.decompose()
+    h1 = next((_t(x) for x in soup.find_all("h1") if _t(x)), "")
+    title = (h1 or (_t(soup.title) if soup.title else ""))[:60]
     out = []
     for a in soup.find_all("a", href=True):
         if a["href"].strip().lower().startswith(("javascript:", "mailto:", "tel:", "#")):
             continue
-        row = a.find_parent(["tr", "li"])
-        cells = [" ".join(x.split()) for x in (row.stripped_strings if row else [])]
-        name = next((c for c in cells if len(c) >= 4 and not GENERIC.match(c) and not kind_of(c)), "")
-        text = " ".join(a.get_text(" ").split()) or a.get("title", "")
-        out.append((urldefrag(urljoin(base, a["href"].strip()))[0], text, name or title))
+        text, near, name = _t(a) or a.get("title", ""), "", ""
+        p = a
+        for _ in range(8):  # 從連結往外找：先找旁邊的說明，再找同一張卡片裡的商品名
+            p = p.parent
+            if p is None or p.name in ("body", "html", "main"):
+                break
+            whole = _t(p)
+            if len(whole) <= 60:
+                near = whole
+            for c in p.stripped_strings:
+                c = " ".join(c.split())
+                if 6 <= len(c) <= 60 and PRODUCT.search(c) and not GENERIC.match(c) and not re.search("[。，？！?!]", c):
+                    name = c
+                    break
+            if name or len(whole) > 600:
+                break
+        out.append((urldefrag(urljoin(base, a["href"].strip()))[0], text, name or title, near))
     return out
 
 
@@ -120,10 +141,11 @@ class Fetcher:
             exe = os.environ.get("AGENCY_CHROME")
             self.browser = self.pw.chromium.launch(**({"executable_path": exe} if exe else {"channel": "chrome"}))
         p = self.browser.new_page()
+        p.route("**/*", lambda r: r.abort() if r.request.resource_type in ("image", "media", "font") else r.continue_())
         try:
             p.goto(url, timeout=60000)
             try:
-                p.wait_for_load_state("networkidle", timeout=10000)
+                p.wait_for_load_state("networkidle", timeout=5000)
             except Exception:  # noqa: BLE001
                 pass
             return p.content()
@@ -135,34 +157,61 @@ class Fetcher:
             self.browser.close()
             self.pw.stop()
 
+    def page_links(self, url, quick=False, menu=()):
+        """同一頁用兩種方式讀：直接下載＋用 Chrome 開（有些清單是載入後才出現的）。"""
+        r = self.get(url)
+        if r.status_code != 200:
+            raise RuntimeError("打不開（HTTP %s）" % r.status_code)
+        if "html" not in r.headers.get("Content-Type", "html"):
+            return []
+        if "charset" not in r.headers.get("Content-Type", "").lower():
+            r.encoding = r.apparent_encoding
+        plain = links(r.text, url)
+        if quick and any(FILE.search(x[0]) and x[0] not in menu for x in plain):
+            return plain
+        got = {}
+        for x in links(self.rendered(url), url) + plain:
+            got.setdefault((x[0], x[1]), x)
+        return list(got.values())
+
     def discover(self, page, max_pages=150):
-        """從商品列表頁往下一層，找出費率表和條款的 PDF。"""
-        host, todo, seen, files = urlparse(page).netloc, [(page, 0)], set(), {}
+        """從商品列表頁往下一層，找出費率表和條款。回傳 (檔案, 打不開的頁數)"""
+        u0 = urlparse(page)
+        root = "%s://%s/" % (u0.scheme, u0.netloc)
+        try:  # 首頁也有的連結是選單，不是這一頁的商品
+            menu = {x[0] for x in self.page_links(root)} - {page}
+        except RuntimeError:
+            menu = set()
+        stem = re.sub(r"\.html?$", "", u0.path).rstrip("/")
+        todo, seen, files, failed = [(page, 0)], set(), {}, 0
         while todo and len(seen) < max_pages:
             url, depth = todo.pop(0)
             if url in seen:
                 continue
             seen.add(url)
-            r = self.get(url)
-            if r.status_code != 200 or "html" not in r.headers.get("Content-Type", "html"):
+            try:
+                ls = self.page_links(url, quick=depth > 0, menu=menu)
+            except Exception:  # noqa: BLE001
                 if depth == 0:
-                    raise RuntimeError("打不開（HTTP %s）" % r.status_code)
+                    raise
+                failed += 1
                 continue
-            r.encoding = r.apparent_encoding if "charset" not in r.headers.get("Content-Type", "").lower() else r.encoding
-            ls = links(r.text, url)
-            if depth == 0 and not any(kind_of(t, unquote(u)) for u, t, _ in ls) and len(ls) < 15:
-                ls = links(self.rendered(url), url)
-            for u, text, name in ls:
-                k = kind_of(text, unquote(u))
-                is_file = re.search(r"\.pdf($|\?)|download|getfile|openpdf|\.ashx", u, re.I)
-                if k and is_file:
-                    files.setdefault(u, {"url": u, "kind": k, "name": name if GENERIC.match(text) else text})
-                elif depth < 1 and urlparse(u).netloc == host and not is_file and re.search(
-                        r"product|商品|保險|insur|detail|prod", unquote(u) + text, re.I):
+            for u, text, name, near in ls:
+                if u in menu or u == page:
+                    continue
+                if FILE.search(u):
+                    k = kind_of(text, unquote(u), near) or ("條款" if re.search(r"/clause/", u, re.I) else None)
+                    if k and not re.search(r"DM|說明書|導讀", text):
+                        nm = text if PRODUCT.search(text) and not GENERIC.match(text) else name
+                        files.setdefault(u, {"url": u, "kind": k, "name": nm})
+                elif depth < 1 and urlparse(u).netloc == u0.netloc and "/en/" not in u and (
+                        (len(stem) > 1 and urlparse(u).path.startswith(stem + "/"))
+                        or re.search(r"product|detail", u, re.I)
+                        or (PRODUCT.search(text) and not re.search("公告|說明|專區|通知", text))):
                     todo.append((u, depth + 1))
         if todo:
             self.ui.say("  ⚠️ 頁數很多，只看了前 %d 頁" % max_pages)
-        return list(files.values())
+        return list(files.values()), failed
 
 
 # ---------- 費率表解析 ----------
@@ -260,7 +309,9 @@ def run(ui, only=None):
             lines, files = [], {x["url"]: x for x in c["files"]}
             for p in c["pages"]:
                 try:
-                    got = f.discover(p)
+                    got, failed = f.discover(p)
+                    if failed:
+                        lines.append("❌ %s 底下有 %d 個商品頁打不開" % (p, failed))
                     if not got:
                         lines.append("⚠️ 這一頁找不到費率表或條款：%s" % p)
                     for x in got:
@@ -279,6 +330,19 @@ def run(ui, only=None):
     finally:
         f.close()
     return out
+
+
+def true_name(web, pages):
+    """網頁上的名稱要能在 PDF 內文找到才採用，否則改用 PDF 第一頁的商品名。"""
+    flat = lambda t: re.sub(r"[\s()（）－—\-]", "", t or "")  # noqa: E731
+    head = "\n".join(pages[:2])
+    if web and flat(re.sub(r"[(（].*", "", web)) in flat(head):
+        return web
+    for line in head.splitlines()[:25]:
+        t = line.strip()
+        if 6 <= len(t) <= 50 and re.search(r"(保險|壽險|附約|年金|附加條款|批註條款)([(（].*)?$", t) and not re.search(r"[。，：:]", t):
+            return t
+    return web
 
 
 def one(f, comp, x, state):
@@ -311,7 +375,7 @@ def one(f, comp, x, state):
     if have and st.get("hash") == digest:
         state[u] = new
         return []
-    name = safe_name(x["name"] or Path(unquote(urlparse(u).path)).stem)
+    name = safe_name(true_name(x["name"], pages) or Path(unquote(urlparse(u).path)).stem)
     rel = st.get("file")
     if not rel:
         tag = hashlib.sha256(u.encode()).hexdigest()[:6]  # 同名商品不會互相蓋掉
