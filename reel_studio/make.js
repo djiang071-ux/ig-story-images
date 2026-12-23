@@ -14,7 +14,7 @@ if(A[0]==='--next'){const L=TOPICS[A[1]];if(!L){console.error('主題要是：'+
   const recent=hist.slice(-2).map(h=>h.template),c=L.filter(x=>!recent.includes(x)),t=fresh(c.length?c:L,'template');console.log(JSON.stringify({template:t,example:`content/${t}.json`,recent}));process.exit(0)}
 (async()=>{
   const file=A[0],sp=JSON.parse(fs.readFileSync(file,'utf8')),tpl=sp.template,seed=Number(opt('seed')||[...JSON.stringify(sp)].reduce((a,c)=>(a*31+c.codePointAt(0))>>>0,7)+hist.length);
-  const pal=Number(opt('palette')??fresh([0,1,2,3],'palette',h=>h.template===tpl)),lastM=hist.slice(-2).map(h=>h.music),ms=MUSIC[tpl].filter(m=>!lastM.includes(m)),style=opt('music')||fresh(ms.length?ms:MUSIC[tpl],'music');
+  const lastP=hist.slice(-2).map(h=>h.palette),pal=Number(opt('palette')??fresh([0,1,2,3].filter(x=>!lastP.includes(x)),'palette',h=>h.template===tpl)),lastM=hist.slice(-2).map(h=>h.music),ms=MUSIC[tpl].filter(m=>!lastM.includes(m)),style=opt('music')||fresh(ms.length?ms:MUSIC[tpl],'music');
   if(A.includes('--plan'))return console.log(JSON.stringify({template:tpl,palette:pal,music:style}));
   const FD=process.env.REEL_FONTS||path.join(D,'node_modules/@fontsource'),css=['noto-sans-tc/500','noto-sans-tc/700','noto-sans-tc/900','noto-serif-tc/900','lxgw-wenkai-tc/700'].filter(f=>fs.existsSync(`${FD}/${f}.css`)).map(f=>`<link rel=stylesheet href="file://${FD}/${f}.css">`).join('');
   if(!css)throw Error('找不到字型，請先在 reel_studio 執行 npm install');

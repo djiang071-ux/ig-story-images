@@ -24,9 +24,14 @@
 ## 每日流程
 1. 問這次該用哪個版型：`node make.js --next 保險知識`
 2. 照 `content/<版型>.json` 的欄位，寫當天的內容檔（數字必須來自當天查證過的資料，保留 `disclaimer`）
-3. 看分鏡總覽，確認字沒有被切到：`node make.js 今天.json --sheet out/sheet.png --n 24`
-4. 產生影片：`node make.js 今天.json --out out/reel_YYYYMMDD.mp4`（會寫入 `history.json`）
-5. 和舊片比對：`node check.js out/reel_YYYYMMDD.mp4 ..`，結束代碼 2 代表太像，**不要發布**
+3. 檢查欄位與字數：`node daily.js 今天.json --validate`，有列出問題就改到通過
+4. 產生並比對：`node daily.js 今天.json out/reel_YYYYMMDD.mp4 舊片資料夾`
+   - 太像會自動換配色與配樂重做，最多 3 次（畫面門檻：最近 4 支 93%，更早 97%；配樂一律 60%）
+   - 結束代碼 **0 才可以發布**；1＝內容或產生失敗；2＝和舊片太像
+   - 不是 0 時不會留下輸出檔，也不會寫入 `history.json`
 
-片長由文字量決定，不固定。文案每行建議 11 個字以內。
-`journey` 的 `place` 可用 `city`、`home`、`hospital`；`receipt` 的 `fx` 可用 `scale`、`calendar`。
+想先看分鏡：`node make.js 今天.json --sheet out/sheet.png --n 24`
+
+片長由文字量決定，不固定。標題與結語每行最多 11 個字。
+`journey` 的 `place` 可用 `city`、`home`、`hospital`；`receipt` 的 `fx` 可用 `scale`（要附 `pair`）、`calendar`。
+`phone` 用在防詐以外的主題時要自訂 `badge`，否則片尾會顯示「165 反詐騙專線」。

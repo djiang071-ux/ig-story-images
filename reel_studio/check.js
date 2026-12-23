@@ -17,6 +17,7 @@ function audio(A,B){let N=1;while(N<A.x.length+B.x.length)N*=2;const F=x=>{const
 // 畫面：把影片切成 24 個時間點，比對顏色與構圖（0～1）
 function video(A,B){const n=Math.min(A.v.length,B.v.length);let s=0;for(let i=0;i<n;i++)s+=Math.abs(A.v[i]-B.v[i]);return 1-s/n/255}
 module.exports={load,audio,video};
-if(require.main===module){const A=load(nw),old=fs.readdirSync(dir).filter(f=>/^reel_\d{8}\.mp4$/.test(f)&&path.resolve(dir,f)!==path.resolve(nw)).sort().slice(-20);let bad=0,mv=[0],ma=[0];
-  for(const f of old){const B=load(path.join(dir,f)),v=video(A,B),a=audio(A,B);if(v>mv[0])mv=[v,f];if(a>ma[0])ma=[a,f];if(v>.93||a>.6){bad++;console.log(`太像：${f} 畫面 ${(v*100).toFixed(0)}% 配樂 ${(a*100).toFixed(0)}%`)}}
+if(require.main===module){const A=load(nw),old=fs.readdirSync(dir).filter(f=>/^reel_\d{8}\.mp4$/.test(f)&&f!==path.basename(nw)).sort().slice(-20);let bad=0,mv=[0],ma=[0];
+  // 同版型不同內容本來就約 90～94%，所以只有最近 4 支用嚴格門檻，避免輪完一圈後誤擋
+  for(const f of old){const B=load(path.join(dir,f)),v=video(A,B),a=audio(A,B),lim=old.indexOf(f)>=old.length-4?.93:.97;if(v>mv[0])mv=[v,f];if(a>ma[0])ma=[a,f];if(v>lim||a>.6){bad++;console.log(`太像：${f} 畫面 ${(v*100).toFixed(0)}% 配樂 ${(a*100).toFixed(0)}%`)}}
   console.log(`${path.basename(nw)} 長度 ${A.d.toFixed(1)}s｜畫面最像 ${mv[1]} ${(mv[0]*100).toFixed(0)}%｜配樂最像 ${ma[1]} ${(ma[0]*100).toFixed(0)}%｜${bad?'不通過':'通過'}`);process.exit(bad?2:0)}
