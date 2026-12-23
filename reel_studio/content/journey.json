@@ -1,0 +1,3 @@
+{"template":"journey","topic":"保險知識","hook":["保費繳完","保障就沒了？"],
+ "scenes":[{"tag":"30歲那年","age":30,"place":"city","text":"她發現保單有兩個年期：繳費和保障"},{"tag":"她的安排","age":50,"place":"home","text":"繳費排在有薪水的20年，保障另外看"},{"tag":"退休以後","age":68,"place":"hospital","text":"保費早繳完，住院時保障還在"}],
+ "bars":[{"name":"繳費","from":30,"to":50,"done":"繳完了"},{"name":"保障","from":30,"to":68}],"closing":["繳費看薪水","保障看人生"],"disclaimer":"故事為情境舉例｜一般知識分享，實際規劃請依個人狀況評估"}
